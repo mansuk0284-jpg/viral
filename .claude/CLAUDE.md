@@ -307,6 +307,13 @@ Abacus(keyless, ns `mansuk0284viral`/`visits`), 세션당 1회·45초 폴링,
   키워드·아쉬움 원문·방문 사유·매니저 실명·예약 경유. 수집
   `scripts/naver_place_collect.py --max-reviews 150`, 데이터
   `artifacts/naver-place/*.json`, 화면 `web/naver-review-view.js`.
+- **매장 검색은 pcmap 목록 페이지에서**(2026-11-26 실측): map.naver.com 검색
+  셸이 `allSearch` XHR 을 더 이상 부르지 않아 응답 가로채기 방식이 **전 매장
+  "검색 결과 없음"으로 전멸**했다(성공 0/실패 161 — 전 매장이 한꺼번에 miss
+  면 매장 문제가 아니라 수집 경로 변경부터 의심). 지금은
+  `pcmap.place.naver.com/place/list?query=` 로 직행해 `__APOLLO_STATE__` 의
+  `PlaceListBusinessesItem:{id}` 첫 항목에서 id·이름·주소를 꺼낸다(단일 결과
+  상세 리다이렉트는 URL 의 `/place/{id}` 로 복원).
 - **예약의 출처**: 리뷰마다 붙는 **'예약 후 방문' 인증 표기**를 표본 안에서 센
   **추정치**다. 예약 '건수'는 스마트플레이스 관리자 전용 — **절대 지어내지
   않는다**. 표본 10건 미만이면 %를 적지 않는다.
@@ -505,12 +512,25 @@ Abacus(keyless, ns `mansuk0284viral`/`visits`), 세션당 1회·45초 폴링,
   `PYTHONUNBUFFERED=1` + 백그라운드(버퍼링 때문에 "정체"로 오판한 적 있다).
   헤디드 브라우저 공유라 **반드시 순차 실행**.
 - **주간 자동 실행**: 작업 스케줄러 `ViralMonitor-WeeklyRefresh`(매주 월
-  07:30, 대화형 로그온 필요) → `viral_auto.cmd` → `auto_refresh.sh`
+  **09:30**, 대화형 로그온 필요) → `viral_auto.cmd` → `auto_refresh.sh`
   (refresh_all → 스모크 4화면 → **자산 total 0 가드** → 캐시버스터 자동 증가 →
   커밋·푸시·재트리거 → 라이브 폴링). 로그 = `artifacts/logs/auto-*.log`.
   실행 여부는 로그보다 먼저 `schtasks /Query /TN ViralMonitor-WeeklyRefresh
   /FO LIST /V`의 Last Result(0이어야 정상 — 0x800710E0는 전원/로그온 조건
   거부. StartWhenAvailable+AllowStartIfOnBatteries는 켜 두었다).
+- **11월 자동 갱신 전멸 사후분석**(2026-11-26, 11/2~23 라이브가 r382 한 달
+  정체): ①11/2 07:30대 부팅 직후 기동 → 네트워크 가드가 2초 만에 미연결
+  판정으로 즉사(일회 판정이던 것을 **최대 5분 대기 루프**로 완화) ②같은
+  시점 gh "not logged in"(keyring 이른 기동 — **60초 후 1회 재확인** 추가.
+  4가지 env 변형 전부 평시 정상 로그인 실측, 경로 문제 아님) ③11/9·16·23은
+  07:30 로그온 전이라 기동 자체가 없음(Last Run 11/2 고정) — **실행 시각을
+  09:30 으로 이동**. 검증 포인트 = 11/30(월) 09:30 완주 여부.
+- **월간 현황 HTML 저장본** = `python scripts/make_month_snapshot.py 2026-11
+  2026-11-26`(대상월, 기준일) → `artifacts/{기준일}-{M}월현황-저장본.html`.
+  화면과 같은 `web/assets/*.js` 에서 수치를 꺼내 단일 HTML 로 굳힌다(오프라인
+  열람용·독립 재계산 금지). 잣대 ①②③ 분리·%게이트(10건 미만)·삼지선다·
+  추정 라벨·150행 캡 가드 내장. 예약 인증은 `via == "예약"` 만 센다(via 는
+  영수증·결제내역도 채워지는 필드 — 참값 판정이면 전 리뷰를 세는 버그).
 - 수동 개입 예외: 인스타 일시 차단/세션(insta_login.py 자가 진단), 플레이스
   신규 매장(TARGETS), 혼인 통계 새 발표(OFFICIAL 추가).
 - **가드 3종**(2026-10-12 네트워크 단절 실사고): ①auto_refresh 초입 네트워크

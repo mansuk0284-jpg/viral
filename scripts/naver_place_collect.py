@@ -17,7 +17,7 @@
   python scripts/naver_place_collect.py --region 부울경 --max-reviews 120
   python scripts/naver_place_collect.py --store "삼성스토어 센텀"
 """
-import argparse, io, json, os, re, sys, time
+import argparse, io, json, os, re, sys, time, urllib.parse
 from datetime import datetime
 from pathlib import Path
 
@@ -225,32 +225,31 @@ def slug(s): return re.sub(r"[^0-9A-Za-z가-힣]+", "-", s).strip("-")
 
 def find_place(pg, q):
     """매장명 → place id.
-    페이지에서 fetch 로 검색 API 를 직접 부르면 400 이 난다(파라미터·헤더 검증).
-    지도 페이지가 스스로 부르는 allSearch 응답을 **가로채는** 방식이 확실하다."""
-    box = {}
-    def on_resp(r):
-        if "allSearch" in r.url and not box:
-            try:
-                j = r.json()
-                lst = (((j.get("result") or {}).get("place") or {}).get("list")) or []
-                if lst: box["list"] = lst
-            except Exception:
-                pass
-    pg.on("response", on_resp)
-    try:
-        pg.goto("https://map.naver.com/p/search/" + q, wait_until="domcontentloaded", timeout=45000)
-        for _ in range(16):                     # 응답이 늦게 오는 경우가 있어 폴링
-            if box.get("list"): break
-            pg.wait_for_timeout(500)
-    finally:
-        pg.remove_listener("response", on_resp)
-    lst = box.get("list") or []
-    if not lst:
-        return None
-    x = lst[0]
-    return {"id": x.get("id"), "name": x.get("name"),
-            "addr": x.get("roadAddress") or x.get("address"),
-            "cat": " ".join(x.get("category") or [])}
+    2026-11-26 실측: map.naver.com 검색 셸이 allSearch XHR 을 더 이상 부르지 않아
+    가로채기 방식이 전 매장 '검색 결과 없음'으로 전멸했다. 검색 결과를 실제로
+    그리는 pcmap 목록 페이지로 직행해 __APOLLO_STATE__ 의
+    PlaceListBusinessesItem 항목(결과 순서 보존)에서 첫 결과를 꺼낸다."""
+    pg.goto("https://pcmap.place.naver.com/place/list?query=" + urllib.parse.quote(q),
+            wait_until="domcontentloaded", timeout=45000)
+    for _ in range(16):                         # 렌더가 늦는 경우 폴링
+        x = pg.evaluate("""() => {
+          const st = window.__APOLLO_STATE__ || {};
+          const k = Object.keys(st).find(k => k.startsWith('PlaceListBusinessesItem:'));
+          if (!k) return null;
+          const v = st[k];
+          return {id: String(v.id), name: v.name,
+                  addr: v.roadAddress || v.address || v.fullAddress,
+                  cat: Array.isArray(v.category) ? v.category.join(' ') : (v.category || '')};
+        }""")
+        if x and x.get("id"):
+            return x
+        # 결과가 하나뿐이면 상세로 리다이렉트되는 경우가 있다 — URL 에서 id 복원
+        m = re.search(r"/place/(\d+)", pg.url)
+        if m:
+            nm = pg.evaluate("() => document.querySelector('#_title span, .GHAhO')?.innerText || ''")
+            return {"id": m.group(1), "name": nm or q, "addr": "", "cat": ""}
+        pg.wait_for_timeout(500)
+    return None
 
 def collect_reviews(pg, pid, max_reviews, delay):
     """리뷰 목록을 '더보기'로 늘려 가며 수집.

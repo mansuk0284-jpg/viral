@@ -13,18 +13,34 @@ echo "===== auto_refresh 시작 $(date) ====="
 # ⓪-00 스케줄 세션 환경 보정 — 작업 스케줄러에서 띄운 bash 는 HOME/GH 설정
 #      경로가 비어 gh 가 "not logged in to any hosts"가 된다(2026-10-26 실측 —
 #      9/21·10/7·10/26 자동 배포 403 유실의 공통 뿌리). 명시로 못박는다.
+#      GH_CONFIG_DIR 는 Windows 형식 경로(gh.exe 는 네이티브 바이너리).
 export HOME="${HOME:-/c/Users/admin}"
-export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/c/Users/admin/AppData/Roaming/GitHub CLI}"
-echo "gh 상태: $(gh auth status --hostname github.com 2>&1 | head -2 | tail -1)"
+export GH_CONFIG_DIR="${GH_CONFIG_DIR:-C:/Users/admin/AppData/Roaming/GitHub CLI}"
 
 # ⓪-0 배포 계정·주소 설정 — scripts/deploy.conf 한 곳에서 읽는다(계정 전환 대비)
 source scripts/deploy.conf
 
 # ⓪-a 네트워크 사전 점검 — 미연결이면 수집을 시작하지 않는다
-#     (2026-10-12 실사고: 네트워크 단절 상태로 전 채널이 헛돌며 0건 산출을 만들었다)
-if ! curl -s --max-time 10 -o /dev/null https://www.naver.com; then
-  echo "!! 네트워크 미연결 — 수집을 시작하지 않고 종료합니다."
+#     (2026-10-12 실사고: 네트워크 단절로 전 채널이 헛돌며 0건 산출.
+#      2026-11-02 실사고: 부팅 직후 기동 2초 만에 미연결 판정 즉사 — 최대 5분 대기로 완화)
+NET_OK=0
+for i in $(seq 1 20); do
+  if curl -s --max-time 10 -o /dev/null https://www.naver.com; then NET_OK=1; break; fi
+  echo "네트워크 대기 $i/20 ..."; sleep 15
+done
+if [ "$NET_OK" != "1" ]; then
+  echo "!! 네트워크 미연결(5분 대기에도) — 수집을 시작하지 않고 종료합니다."
   exit 1
+fi
+
+# ⓪-b gh 로그인 확인 — 부팅 직후 keyring 지연 의심 시 60초 후 1회 재확인(2026-11-02 실측:
+#     같은 사용자·같은 keyring 인데 이른 기동에서만 "not logged in"이 났다)
+GHS=$(gh auth status --hostname github.com 2>&1 | head -2 | tail -1)
+echo "gh 상태: $GHS"
+if echo "$GHS" | grep -qi "not logged"; then
+  echo "gh 미로그인으로 보임 — 60초 후 재확인"
+  sleep 60
+  echo "gh 상태(재확인): $(gh auth status --hostname github.com 2>&1 | head -2 | tail -1)"
 fi
 
 # ⓪ 푸시 계정 고정 — 2026-09-21 실사고: gh 에 두 계정이 저장돼 있어 자동 실행이
